@@ -3,24 +3,14 @@
   "name": "GitHub Show Reviewer",
   "version": "1.0.2",
   "description": "Display reviewer in GitHub PR list view.",
-  "permissions": [
-    "storage"
-  ],
-  "host_permissions": [
-    "https://github.com/*",
-    "https://api.github.com/*"
-  ],
+  "permissions": ["storage", "scripting"],
+  "host_permissions": ["https://github.com/*", "https://api.github.com/*"],
+  "optional_host_permissions": ["https://*/*"],
   "content_scripts": [
     {
-      "matches": [
-        "https://github.com/*/*"
-      ],
-      "js": [
-        "content.js"
-      ],
-      "css": [
-        "style.css"
-      ]
+      "matches": ["https://github.com/*/*"],
+      "js": ["content.js"],
+      "css": ["style.css"]
     }
   ],
   "options_page": "options.html",

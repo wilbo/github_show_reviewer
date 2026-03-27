@@ -1,6 +1,11 @@
 (() => {
-  if (window.location.hostname !== 'github.com') {
-    return;
+  // Determine API base URL based on hostname
+  // github.com uses api.github.com, GitHub Enterprise uses {origin}/api/v3
+  function getApiBaseUrl() {
+    if (window.location.hostname === "github.com") {
+      return "https://api.github.com";
+    }
+    return `${window.location.origin}/api/v3`;
   }
 
   // PR一覧ページかどうかをチェックする関数
@@ -16,26 +21,43 @@
   // TODO: repoInfoをグローバル変数で管理するのをやめる
   let repoInfo = checkAndGetRepoInfo();
   let rowPromises = new WeakMap();
-  const ROW_SELECTOR = '.js-issue-row';
-  const SPAN_CLASS = 'github-show-reviewer';
+  const ROW_SELECTOR = ".js-issue-row";
+  const SPAN_CLASS = "github-show-reviewer";
   let currentUrl = window.location.href;
   let observer = null;
 
   // GitHub APIのヘッダーを取得（トークンがあれば含める）
   async function getApiHeaders() {
     const headers = {
-      Accept: 'application/vnd.github+json',
-      'X-GitHub-Api-Version': '2022-11-28',
+      Accept: "application/vnd.github+json",
+      "X-GitHub-Api-Version": "2022-11-28",
     };
 
-    // Chrome storageからトークンを取得
+    // Chrome storageからトークンを取得（ホスト名に応じて適切なトークンを選択）
     try {
-      const result = await chrome.storage.sync.get(['githubToken']);
-      if (result.githubToken) {
-        headers.Authorization = `Bearer ${result.githubToken}`;
+      const result = await chrome.storage.sync.get([
+        "githubToken",
+        "enterpriseInstances",
+      ]);
+      const hostname = window.location.hostname;
+
+      if (hostname === "github.com") {
+        if (result.githubToken) {
+          headers.Authorization = `Bearer ${result.githubToken}`;
+        }
+      } else if (result.enterpriseInstances) {
+        const instance = result.enterpriseInstances.find(
+          (i) => i.domain === hostname,
+        );
+        if (instance && instance.token) {
+          headers.Authorization = `Bearer ${instance.token}`;
+        }
       }
     } catch (error) {
-      console.error('[GitHub Show Reviewer] Failed to get token from storage:', error);
+      console.error(
+        "[GitHub Show Reviewer] Failed to get token from storage:",
+        error,
+      );
     }
 
     return headers;
@@ -45,17 +67,21 @@
   function ensureInfoSpan(row) {
     // row: PR行のDOM要素
     // メタ情報を含むコンテナを探す
-    const metaContainer = row.querySelector('.d-flex.mt-1.text-small.color-fg-muted');
+    const metaContainer = row.querySelector(
+      ".d-flex.mt-1.text-small.color-fg-muted",
+    );
     if (!metaContainer) {
       return null;
     }
 
     // 既存の .d-none.d-md-inline-flex 要素を探す
-    let inlineFlexContainer = metaContainer.querySelector('.d-none.d-md-inline-flex');
+    let inlineFlexContainer = metaContainer.querySelector(
+      ".d-none.d-md-inline-flex",
+    );
     if (!inlineFlexContainer) {
       // 無い場合は作成
-      inlineFlexContainer = document.createElement('span');
-      inlineFlexContainer.className = 'd-none d-md-inline-flex';
+      inlineFlexContainer = document.createElement("span");
+      inlineFlexContainer.className = "d-none d-md-inline-flex";
       metaContainer.appendChild(inlineFlexContainer);
     }
 
@@ -70,7 +96,7 @@
     let reviewerSpan = inlineFlexContainer.querySelector(`.${SPAN_CLASS}`);
     // 以前の処理で挿入済みの場合はそのまま返す
     if (!reviewerSpan) {
-      reviewerSpan = document.createElement('span');
+      reviewerSpan = document.createElement("span");
       reviewerSpan.className = `${SPAN_CLASS} issue-meta-section ml-2`;
     }
     inlineFlexContainer.appendChild(reviewerSpan);
@@ -98,7 +124,7 @@
     // idからPR番号を抽出できなかった場合、リンクからPR番号を抽出
     const link = row.querySelector('a.Link--primary[href*="/pull/"]');
     if (link) {
-      const match = link.getAttribute('href').match(/\/pull\/(\d+)/);
+      const match = link.getAttribute("href").match(/\/pull\/(\d+)/);
       if (match) {
         return match[1];
       }
@@ -126,17 +152,19 @@
     }
     // レビュワーごとにクリック可能なリンクを作成
     const reviewerElements = reviewers.map((reviewer) => {
-      const isTeam = reviewer.startsWith('@');
+      const isTeam = reviewer.startsWith("@");
       // チーム名の場合は@を除去
-      const cleanReviewer = reviewer.startsWith('@') ? reviewer.substring(1) : reviewer;
+      const cleanReviewer = reviewer.startsWith("@")
+        ? reviewer.substring(1)
+        : reviewer;
       // チームの場合, 検索書式は`team-review-requested:owner/team-name`
       const queryOperator = isTeam
         ? `team-review-requested:${repoInfo.owner}/${cleanReviewer}`
         : `review-requested:${cleanReviewer}`;
-      const searchUrl = `https://github.com/${repoInfo.owner}/${repoInfo.repo}/pulls?q=sort%3Aupdated-desc+is%3Apr+${encodeURIComponent(queryOperator)}`;
+      const searchUrl = `${window.location.origin}/${repoInfo.owner}/${repoInfo.repo}/pulls?q=sort%3Aupdated-desc+is%3Apr+${encodeURIComponent(queryOperator)}`;
       return `<a href="${searchUrl}" class="reviewer-link" data-reviewer="${cleanReviewer}">${reviewer}</a>`;
     });
-    return `<span>Reviewer: </span> ${reviewerElements.join(', ')}`;
+    return `<span>Reviewer: </span> ${reviewerElements.join(", ")}`;
   }
 
   // <span>要素の中身を更新するためのユーティリティ関数
@@ -177,7 +205,8 @@
   //     -H "Authorization: Bearer $GITHUB_TOKEN" \
   //     https://api.github.com/repos/{owner}/{repo}/pulls/{prNumber}/reviews
   async function fetchReviewers(prNumber) {
-    const pullUrl = `https://api.github.com/repos/${repoInfo.owner}/${repoInfo.repo}/pulls/${prNumber}`;
+    const apiBase = getApiBaseUrl();
+    const pullUrl = `${apiBase}/repos/${repoInfo.owner}/${repoInfo.repo}/pulls/${prNumber}`;
     const reviewsUrl = `${pullUrl}/reviews`;
 
     try {
@@ -195,7 +224,9 @@
       if (!pullResponse.ok) {
         const errorText = await pullResponse.text();
         console.error(`[GitHub Show Reviewer] API Error:`, errorText);
-        throw new Error(`GitHub API error ${pullResponse.status}: ${errorText.substring(0, 100)}`);
+        throw new Error(
+          `GitHub API error ${pullResponse.status}: ${errorText.substring(0, 100)}`,
+        );
       }
 
       const pullData = await pullResponse.json();
@@ -220,25 +251,24 @@
       // そのままではPR作成者がコメントを書いた場合も反映されるので、作成者を除外する
       const reviewUsers = Array.isArray(reviews)
         ? reviews
-          .filter(
-            (review) =>
-              review &&
-              review.user &&
-              review.user.login &&
-              review.state &&
-              review.state.toUpperCase() !== 'PENDING' &&
-              review.user.login !== pullData.user.login  // PR作成者を除外
-          )
-          .map((review) => review.user.login)
+            .filter(
+              (review) =>
+                review &&
+                review.user &&
+                review.user.login &&
+                review.state &&
+                review.state.toUpperCase() !== "PENDING" &&
+                review.user.login !== pullData.user.login, // PR作成者を除外
+            )
+            .map((review) => review.user.login)
         : [];
-      console.log('reviewUsers', reviewUsers);
-
+      console.log("reviewUsers", reviewUsers);
 
       // 重複を排除
       const reviewers = dedupe([...users, ...teams, ...reviewUsers]);
       return { reviewers };
     } catch (error) {
-      return { error: error.message || 'Unknown error' };
+      return { error: error.message || "Unknown error" };
     }
   }
 
@@ -261,9 +291,9 @@
     }
 
     // レビュワー情報取得中の表示をセット
-    setSpanText(infoSpan, '<span>Reviewer: </span> Loading...');
+    setSpanText(infoSpan, "<span>Reviewer: </span> Loading...");
     // title属性をクリア（エラー発生時のみ設定）
-    infoSpan.removeAttribute('title');
+    infoSpan.removeAttribute("title");
 
     const promise = fetchReviewers(prNumber);
     rowPromises.set(row, promise);
@@ -274,13 +304,17 @@
       }
 
       if (error) {
-        setSpanText(infoSpan, '<span>Reviewer: </span> <span class="reviewer-na">N/A</span>', true);
+        setSpanText(
+          infoSpan,
+          '<span>Reviewer: </span> <span class="reviewer-na">N/A</span>',
+          true,
+        );
         infoSpan.title = error;
         return;
       }
 
       setSpanText(infoSpan, formatReviewerList(reviewers));
-      infoSpan.removeAttribute('title');
+      infoSpan.removeAttribute("title");
     });
     promise.finally(() => {
       if (rowPromises.get(row) === promise) {
@@ -359,7 +393,7 @@
   setInterval(checkUrlChange, 1000);
 
   // ブラウザの戻る/進むボタンにも対応
-  window.addEventListener('popstate', () => {
+  window.addEventListener("popstate", () => {
     checkUrlChange();
   });
 
